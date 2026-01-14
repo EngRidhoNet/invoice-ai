@@ -1,65 +1,167 @@
-import Image from "next/image";
+"use client";
+
+import { useState, useCallback } from "react";
+import UploadForm from "@/components/UploadForm";
+import InvoiceResult from "@/components/InvoiceResult";
+import DemoBadge from "@/components/DemoBadge";
+import ProcessingStatus from "@/components/ProcessingStatus";
+import { extractTextFromImage } from "@/lib/ocr";
+import { ProcessingState, DemoSession, ProcessingResult } from "@/lib/types";
+
+const MAX_DEMO_INVOICES = 2;
 
 export default function Home() {
+  const [processingState, setProcessingState] = useState<ProcessingState>({ stage: "idle" });
+  const [demoSession, setDemoSession] = useState<DemoSession>({
+    invoicesProcessed: 0,
+    maxInvoices: MAX_DEMO_INVOICES,
+    isLimitReached: false,
+  });
+  const [result, setResult] = useState<ProcessingResult | null>(null);
+
+  const handleFileSelected = useCallback(async (file: File) => {
+    // Check demo limit
+    if (demoSession.isLimitReached) {
+      setProcessingState({
+        stage: "error",
+        message: "Demo limit reached. Please refresh to process more invoices.",
+      });
+      return;
+    }
+
+    try {
+      // Stage 1: OCR
+      setProcessingState({ stage: "ocr", progress: 0 });
+
+      const ocrText = await extractTextFromImage(file, (progress) => {
+        setProcessingState({
+          stage: "ocr",
+          progress: progress.progress,
+        });
+      });
+
+      // Stage 2: Processing
+      setProcessingState({ stage: "processing" });
+
+      const response = await fetch("/api/process-invoice", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ text: ocrText }),
+      });
+
+      const processingResult: ProcessingResult = await response.json();
+
+      if (!processingResult.success) {
+        setProcessingState({
+          stage: "error",
+          message: processingResult.error || "Processing failed",
+        });
+        return;
+      }
+
+      // Update demo session
+      const newCount = demoSession.invoicesProcessed + 1;
+      setDemoSession({
+        ...demoSession,
+        invoicesProcessed: newCount,
+        isLimitReached: newCount >= MAX_DEMO_INVOICES,
+      });
+
+      // Stage 3: Complete
+      setResult(processingResult);
+      setProcessingState({
+        stage: "complete",
+        result: processingResult,
+      });
+    } catch (error) {
+      setProcessingState({
+        stage: "error",
+        message: error instanceof Error ? error.message : "An error occurred",
+      });
+    }
+  }, [demoSession]);
+
+  const handleReset = useCallback(() => {
+    setProcessingState({ stage: "idle" });
+    setResult(null);
+  }, []);
+
+  const isProcessing =
+    processingState.stage === "uploading" ||
+    processingState.stage === "ocr" ||
+    processingState.stage === "processing";
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="main-container">
+      {/* Demo Badge */}
+      <DemoBadge session={demoSession} />
+
+      {/* Header */}
+      <header className="header">
+        <div className="header-icon">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="16" y1="13" x2="8" y2="13" />
+            <line x1="16" y1="17" x2="8" y2="17" />
+            <polyline points="10 9 9 9 8 9" />
+          </svg>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+        <h1 className="header-title">Invoice AI</h1>
+        <p className="header-subtitle">
+          Transform invoice documents into business-ready data
+        </p>
+      </header>
+
+      {/* Main Content */}
+      <div className="content">
+        {processingState.stage === "idle" && (
+          <UploadForm
+            onFileSelected={handleFileSelected}
+            isProcessing={false}
+            disabled={demoSession.isLimitReached}
+          />
+        )}
+
+        {isProcessing && (
+          <ProcessingStatus
+            stage={processingState.stage as "uploading" | "ocr" | "processing"}
+            progress={processingState.stage === "ocr" ? (processingState as { progress: number }).progress : undefined}
+          />
+        )}
+
+        {processingState.stage === "error" && (
+          <div className="error-container">
+            <div className="error-icon">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="15" y1="9" x2="9" y2="15" />
+                <line x1="9" y1="9" x2="15" y2="15" />
+              </svg>
+            </div>
+            <h2 className="error-title">Something went wrong</h2>
+            <p className="error-message">{(processingState as { message: string }).message}</p>
+            <button onClick={handleReset} className="btn btn-primary">
+              Try Again
+            </button>
+          </div>
+        )}
+
+        {processingState.stage === "complete" && result?.canonical && result?.ui && (
+          <InvoiceResult
+            ui={result.ui}
+            canonical={result.canonical}
+            onReset={handleReset}
+          />
+        )}
+      </div>
+
+      {/* Footer */}
+      <footer className="footer">
+        <p>Powered by client-side OCR · No data leaves your browser</p>
+      </footer>
+    </main>
   );
 }
